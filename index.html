@@ -48,6 +48,13 @@ dt{color:var(--sub);font-weight:700;font-size:15px}dd{margin:0;overflow-wrap:any
 <header><h1>ヒューマリンR注100単位/mL 照合</h1><div id="clock"></div><div id="prog"></div></header>
 <main>
 <p class="box ng" id="cfgErr" hidden></p>
+<section id="keyBox" hidden>
+  <h2>送信用パスワードを入力</h2>
+  <p>このスマホから記録を送るための登録です。最初の1回だけ入力します。分からないときは管理者に確認してください。</p>
+  <label class="f" for="key">送信用パスワード</label><input type="text" id="key" autocomplete="off" inputmode="numeric" autocapitalize="off" spellcheck="false" maxlength="100">
+  <p class="err" id="eKey" role="alert"></p>
+  <div class="nav one"><button class="p" id="keyBtn">このスマホを登録する</button></div>
+</section>
 
 <section data-step="1">
   <h2>部屋番号と看護師名を入力</h2>
@@ -546,7 +553,29 @@ document.querySelectorAll("[data-syr]").forEach(b=>b.onclick=()=>{
 $("to5").onclick=()=>S.syringe==="はい"&&go(5);
 
 /* ---- 記録 ---- */
-const base=()=>({app:"insulin",secret:C.SHARED_SECRET,room:$("room").value.trim(),nurse1:$("n1").value.trim(),nurse2:$("n2").value.trim()});
+/* 送信用パスワードはGASが判定する。正しければ、このスマホ専用の鍵を受け取って保存する（パスワード自体は保存しない） */
+const KEY="insulin-check-token";let secret="";
+try{secret=localStorage.getItem(KEY)||""}catch(e){}
+function askKey(msg){
+  stopCam();document.querySelectorAll("[data-step]").forEach(s=>s.hidden=true);
+  $("keyBox").hidden=false;$("prog").textContent="初期設定";$("eKey").textContent=msg||"";$("key").value="";scrollTo(0,0);
+}
+$("keyBtn").onclick=async()=>{
+  const k=$("key").value.normalize("NFKC").trim();
+  if(!k){$("eKey").textContent="送信用パスワードを入力してください";return}
+  $("keyBtn").disabled=true;$("eKey").textContent="確認しています…";
+  try{
+    const j=await post({app:"register",password:k});
+    if(!j.token)throw new Error("GASが新しいコードになっていません");
+    secret=j.token;let saved=true;try{localStorage.setItem(KEY,secret)}catch(e){saved=false}
+    $("keyBox").hidden=true;$("key").value="";if(!saved)alert("このスマホに保存できませんでした。次回も入力が必要です。");
+    go(step);
+  }catch(e){
+    if(/一からやり直/.test(e.message)){resetAll();askKey(e.message)}
+    else $("eKey").textContent=e.name==="AbortError"||e.name==="TypeError"?"通信できませんでした。電波を確認して、もう一度押してください。":e.message}
+  $("keyBtn").disabled=false;
+};
+const base=()=>({app:"insulin",token:secret,room:$("room").value.trim(),nurse1:$("n1").value.trim(),nurse2:$("n2").value.trim()});
 async function post(d,ms=25000){
   const a=new AbortController(),t=setTimeout(()=>a.abort(),ms);
   try{
@@ -570,18 +599,21 @@ $("save").onclick=async()=>{
     box($("send"),true,"記録しました","記録日時："+now()+"　スプレッドシートの「インスリン記録」に保存しました。");
     $("nav5").hidden=true;$("doneNav").hidden=false;
   }catch(e){
+    // 登録が取り消されたとき：入力内容は残したまま、入れ直してもらう
+    if(/登録されていません/.test(e.message)){secret="";try{localStorage.removeItem(KEY)}catch(x){}askKey("まだ記録されていません。このスマホの登録が取り消されているため、送信用パスワードを入れ直してください。登録後に「記録する」を押してください。");return}
     box($("send"),false,"記録を確認できていません","通信を確認して「もう一度記録する」を押してください。二重には記録されません。（"+(e.name==="AbortError"?"時間切れ":e.message)+"）");
     $("save").disabled=false;$("save").textContent="もう一度記録する";
   }
   $("send").scrollIntoView({block:"center"});
 };
-$("again").onclick=()=>{
+function resetAll(){
   S=fresh();["room","n1","n2","code","units"].forEach(i=>$(i).value="");$("eye").checked=false;$("man").open=false;
-  pick("[data-route]",null);resetSyr();clearRes();go(1);
-};
+  pick("[data-route]",null);resetSyr();clearRes();step=1;
+}
+$("again").onclick=()=>{resetAll();go(1)};
 document.addEventListener("visibilitychange",()=>{if(document.hidden&&stream){stopCam();$("camMsg").textContent="カメラを止めました。";$("camBtn").hidden=false;$("camBtn").textContent="カメラを起動"}});
 if(!window.APP_CONFIG){$("cfgErr").hidden=false;$("cfgErr").textContent="config.js を読み込めません。index.html と同じ場所に置いてあるか確認してください。";$("to2").disabled=true}
-go(1);
+if(secret)go(1);else askKey();
 </script>
 </body>
 </html>
