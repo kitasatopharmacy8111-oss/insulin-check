@@ -28,9 +28,9 @@ button.p{background:var(--main);color:#fff}button.p:disabled{background:#8c9bab;
 .box strong{display:block;font-size:23px;line-height:1.4}
 .ok{background:var(--okbg);border-color:var(--ok);color:var(--ok)}.ng{background:var(--ngbg);border-color:var(--ng);color:var(--ng)}
 .box small{display:block;color:var(--ink);font-size:15px;margin-top:6px;overflow-wrap:anywhere}
-#cam{position:relative;background:#000;border-radius:8px;overflow:hidden;height:270px;margin-bottom:10px}
+#cam{position:relative;background:#000;border-radius:8px;overflow:hidden;height:min(52vh,400px);margin-bottom:10px}
 #cam video{width:100%;height:100%;object-fit:cover;display:block}
-#cam i{position:absolute;left:5%;right:5%;top:28%;height:44%;border:3px solid #ffd24a;border-radius:6px}
+#cam i{position:absolute;inset:7%;border:3px solid #ffd24a;border-radius:6px}
 details{margin-top:16px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:0 14px}
 summary{padding:14px 0;font-weight:700;cursor:pointer}details>div{padding-bottom:16px}
 .chk{display:flex;gap:10px;align-items:flex-start;margin:14px 0}.chk input{width:26px;height:26px;flex:none;margin:1px 0 0}
@@ -60,12 +60,14 @@ dt{color:var(--sub);font-weight:700;font-size:15px}dd{margin:0;overflow-wrap:any
 
 <section data-step="2" hidden>
   <h2>薬を読み取る</h2>
-  <div class="two" style="margin-bottom:12px"><button class="pick" data-mode="code" aria-pressed="true">バーコード</button><button class="pick" data-mode="text" aria-pressed="false">ラベルの文字</button></div>
+  <p style="margin:0 0 10px">箱・バイアル本体のどちらでも読めます。バーコードは縦向きでも自動で読み取ります。</p>
   <div id="cam" hidden><video id="v" playsinline muted></video><i></i></div>
   <p id="camMsg" role="status"></p>
-  <button id="shot" class="p" style="margin-bottom:10px" hidden>撮影して文字を読む</button>
+  <button id="shot" class="p" style="margin-bottom:10px" hidden>バーコードが読めないとき：撮影して文字を読む</button>
   <button id="torch" hidden>ライトをつける</button>
   <button id="camBtn" class="p" style="margin-top:10px">カメラを起動</button>
+  <button id="picBtn" style="margin-top:10px">写真を撮って読む（ピントが合いにくいとき）</button>
+  <input type="file" id="pic" accept="image/*" capture="environment" hidden>
   <div id="res" role="alert"></div>
   <label class="chk" id="eye2box" hidden><input type="checkbox" id="eye2"><span>2名でラベルを見て、「ヒューマリン<b>R</b>注100単位/mL」のバイアルであることを確認しました</span></label>
   <details id="man"><summary>カメラで読めないとき（手入力）</summary><div>
@@ -124,7 +126,7 @@ dt{color:var(--sub);font-weight:700;font-size:15px}dd{margin:0;overflow-wrap:any
 "use strict";
 const $=id=>document.getElementById(id), C=window.APP_CONFIG||{};
 const NG="薬が違います。再度読み直してください";
-let mode="code", S, step=1, stream=null, timer=0, last="", torchOn=false, camGen=0;
+let S, step=1, stream=null, timer=0, last="", torchOn=false, camGen=0;
 const fresh=()=>({match:null,route:"",syringe:"",id:uuid()});
 function uuid(){return crypto.randomUUID?crypto.randomUUID():Date.now()+"-"+Math.random().toString(16).slice(2)}
 S=fresh();
@@ -158,14 +160,22 @@ function judge(t){
   return isHumulinRName(t)?{ok:true,what:"薬品名",code:t.trim()}:{ok:false,code:t.trim()};
 }
 
-/* ラベルの文字：Rと確定できたときだけok、別の薬と分かったらng、それ以外は読み続ける */
+/* 写真から読んだ文字の判定。別の薬の名前や番号が1つでもあればng、箱か本体の番号・製品名が読めたらok、分からなければ"" */
 function judgeText(raw){
   // 登録商標の丸R（®・Ⓡ）を製品名のRと取り違えないよう、先に取り除く
-  const t=raw.replace(/[®Ⓡⓡ]|[(（][RrＲ][)）]/g,"").normalize("NFKC").replace(/\s/g,"");
-  if(/ミリオペン|ヒューマログ|ノボリン|ノボラピッド|ランタス|トレシーバ|レベミル|アピドラ|ルムジェブ|フィアスプ|ライゾデグ|グラルギン|リスプロ|アスパルト/.test(t))return "ng";
-  if(/ューマリン[^ァ-ヶ一-龠]{0,5}(N注|3\/?7)/.test(t)||/N注100単位/.test(t))return "ng";
-  if(/ヒューマリン[^ァ-ヶ一-龠A-Za-z0-9\/]{0,3}R注/.test(t)&&/100単位\/?m[Ll]/.test(t))return "ok";
-  return "";
+  const lines=raw.replace(/[®Ⓡⓡ]|[(（][RrＲ][)）]/g,"").normalize("NFKC").split(/[\r\n]+/).map(l=>l.replace(/\s/g,"")),t=lines.join("");
+  const ng={r:"ng"};
+  if(/ミリオペン|カート|ヒューマログ|ノボリン|ノボラピッド|ランタス|トレシーバ|レベミル|アピドラ|ルムジェブ|フィアスプ|ライゾデグ|グラルギン|リスプロ|アスパルト|イソフェン|二相性|300単位/.test(t))return ng;
+  if(/マリ[ンソノ][^ァ-ヶ一-龠]{0,5}(N注|3\/?7)/.test(t)||/N注射?液?100|3\/7注/.test(t))return ng;
+  // バーコードの下の14桁の番号
+  const codes=new Set();
+  for(const l of lines)for(const m of l.matchAll(/(?=([01]4987\d{9}))/g))if(checkDigitOk(m[1]))codes.add(m[1]);
+  const mine=[...codes].filter(c=>c===C.VIAL_GTIN||c===C.BOX_GTIN);
+  if(codes.size>mine.length)return {r:"ng",code:[...codes].find(c=>!mine.includes(c))};
+  if(mine.length)return {r:"ok",code:mine[0]};
+  // 製品名。「R注」は同じ行に続いていることが条件（Nなどの文字が抜けた読み取りをOKにしないため）
+  if(/マリ[ンソノ]/.test(t)&&lines.some(l=>/(^|[^A-Za-z0-9\/])R注(射液)?1000?単位/.test(l)))return {r:"ok",name:true};
+  return {r:""};
 }
 
 /* ---- 画面の切り替え ---- */
@@ -197,7 +207,6 @@ function engine(){
   return ready;
 }
 function clearRes(){S.match=null;$("to3").disabled=true;$("res").innerHTML="";$("eye2box").hidden=true;$("eye2").checked=false}
-document.querySelectorAll("[data-mode]").forEach(b=>b.onclick=()=>{mode=b.dataset.mode;pick("[data-mode]",b);startCam()});
 $("eye2").onchange=()=>{$("to3").disabled=!($("eye2").checked&&S.match)};
 async function startCam(){
   stopCam();const gen=camGen;
@@ -208,13 +217,14 @@ async function startCam(){
     const st=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080}}});
     if(gen!==camGen){st.getTracks().forEach(t=>t.stop());return}
     stream=st;
-    $("v").srcObject=stream;await $("v").play();if(mode==="code")await engine();
+    $("v").srcObject=stream;await $("v").play();await engine();
     if(gen!==camGen)return;
     const tr=stream.getVideoTracks()[0],cap=tr.getCapabilities?tr.getCapabilities():{};
     if(cap.focusMode&&cap.focusMode.includes("continuous"))tr.applyConstraints({advanced:[{focusMode:"continuous"}]}).catch(()=>{});
+    if(cap.zoom&&cap.zoom.max>=1.6)tr.applyConstraints({advanced:[{zoom:Math.max(cap.zoom.min,1.6)}]}).catch(()=>{});
     $("torch").hidden=!cap.torch;
-    $("cam").hidden=false;$("camMsg").textContent=mode==="text"?"「ヒューマリンR注100単位/mL」の文字全体を黄色い枠に大きく入れ、ピントが合ったら撮影してください。":"黄色い枠にバーコードを合わせてください。ぼやけるときは少し離してください。";
-    if(mode==="text")$("shot").hidden=false;else loop(gen);
+    $("cam").hidden=false;$("camMsg").textContent="黄色い枠にバーコードを入れてください。ぼやけるときは少し離してください。";
+    $("shot").hidden=false;loop(gen);
   }catch(e){
     if(gen!==camGen)return;
     stopCam();
@@ -232,37 +242,83 @@ function stopCam(){
 $("camBtn").onclick=startCam;
 $("torch").onclick=()=>{torchOn=!torchOn;stream.getVideoTracks()[0].applyConstraints({advanced:[{torch:torchOn}]}).catch(()=>{});$("torch").textContent=torchOn?"ライトを消す":"ライトをつける"};
 const cv=document.createElement("canvas"),cx=cv.getContext("2d",{willReadFrequently:true});
+// 枠の中（画面に見えている範囲）を切り出す
+function grab(f,max){
+  const v=$("v"),w=v.videoWidth,h=v.videoHeight,k=Math.max(v.clientWidth/w,v.clientHeight/h),sw=v.clientWidth/k*f,sh=v.clientHeight/k*f,z=Math.min(2,max/Math.max(sw,sh));
+  cv.width=sw*z;cv.height=sh*z;cx.drawImage(v,(w-sw)/2,(h-sh)/2,sw,sh,0,0,cv.width,cv.height);
+}
+async function readCodes(){
+  const r=await ZXingWASM.readBarcodesFromImageData(cx.getImageData(0,0,cv.width,cv.height),{tryHarder:true,tryRotate:true,tryInvert:true,formats:["DataBar","DataBarLimited","DataBarExpanded","Code128","QRCode","DataMatrix"],maxNumberOfSymbols:4});
+  return [...new Set(r.filter(x=>x.isValid).map(x=>x.text))];
+}
+const MANY="複数のコードが写っています。1つだけ写してください。";
 async function loop(gen){
-  const v=$("v"),w=v.videoWidth,h=v.videoHeight;
-  if(w){
-    // 画面に見えている範囲のうち、黄色い枠の周辺だけを読む（隣の薬を拾わないため）
-    const k=Math.max(v.clientWidth/w,v.clientHeight/h),sw=v.clientWidth/k*.94,sh=v.clientHeight/k*.54;
-    cv.width=sw;cv.height=sh;cx.drawImage(v,(w-sw)/2,(h-sh)/2,sw,sh,0,0,cv.width,cv.height);
+  if($("v").videoWidth){
     try{
-      const r=(await ZXingWASM.readBarcodesFromImageData(cx.getImageData(0,0,cv.width,cv.height),{tryHarder:true,formats:["DataBar","DataBarLimited","DataBarExpanded","Code128","QRCode","DataMatrix"],maxNumberOfSymbols:4})).filter(x=>x.isValid);
+      grab(.9,1400);const seen=await readCodes();
       if(gen!==camGen)return;
-      const seen=[...new Set(r.map(x=>x.text))];
-      if(seen.length>1){last="";$("camMsg").textContent="複数のコードが写っています。1つだけ枠に入れてください。"}
+      if(seen.length>1){last="";$("camMsg").textContent=MANY}
       else if(seen.length===1){if(seen[0]===last){result(judge(seen[0]),"カメラ");return}last=seen[0]}
     }catch(e){if(gen!==camGen)return;$("camMsg").textContent="読み取りエラー："+e}
   }
-  timer=setTimeout(()=>loop(gen),120);
+  timer=setTimeout(()=>loop(gen),80);
 }
-$("shot").onclick=async()=>{
-  const v=$("v"),w=v.videoWidth,h=v.videoHeight;if(!w)return;
-  const k=Math.max(v.clientWidth/w,v.clientHeight/h),sw=v.clientWidth/k*.96,sh=v.clientHeight/k*.6,z=Math.min(2,1400/sw);
-  cv.width=sw*z;cv.height=sh*z;cx.drawImage(v,(w-sw)/2,(h-sh)/2,sw,sh,0,0,cv.width,cv.height);
-  const image=cv.toDataURL("image/jpeg",.92).split(",")[1];
-  stopCam();const gen=camGen;$("camMsg").textContent="文字を読んでいます。そのままお待ちください…";
-  let text="",err="";
-  try{text=(await post({app:"ocr",secret:C.SHARED_SECRET,image},45000)).text||""}
-  catch(e){err=e.name==="AbortError"?"時間切れです。通信を確認してください。":e.message}
-  if(gen!==camGen||step!==2)return;
-  const j=err?"":judgeText(text),read=text.replace(/\s+/g," ").trim().slice(0,80);
-  if(j)return result(j==="ok"?{ok:true,what:"ラベルの文字",code:"ヒューマリンR注100単位/mL",text:true}:{ok:false,code:read},"カメラ（文字）");
-  $("camMsg").textContent="";$("camBtn").hidden=false;$("camBtn").textContent="もう一度撮影する";
-  box($("res"),false,"文字を確認できませんでした",err?"エラー："+err:"「ヒューマリンR注100単位/mL」の全体が入るように撮り直してください。読めた文字："+(read||"なし"));
+$("shot").onclick=()=>{if(!$("v").videoWidth)return;grab(.96,1600);readPhoto()};
+$("picBtn").onclick=()=>{stopCam();$("camMsg").textContent="";$("camBtn").hidden=false;$("camBtn").textContent="カメラを起動";$("pic").value="";$("pic").click()};
+$("pic").onchange=async()=>{
+  const f=$("pic").files[0];if(!f)return;
+  try{
+    const b=await createImageBitmap(f,{imageOrientation:"from-image"}),z=Math.min(1,2000/Math.max(b.width,b.height));
+    cv.width=b.width*z;cv.height=b.height*z;cx.drawImage(b,0,0,cv.width,cv.height);
+  }catch(e){clearRes();box($("res"),false,"写真を開けませんでした","もう一度撮ってください。");return}
+  readPhoto();
 };
+// 1枚の写真を読む。バーコード → Googleの文字認識 → スマホ内の文字認識 の順に試す
+async function readPhoto(){
+  const image=cv.toDataURL("image/jpeg",.88).split(",")[1];
+  stopCam();clearRes();const gen=camGen,dead=()=>gen!==camGen||step!==2;
+  $("camBtn").hidden=true;$("picBtn").disabled=true;$("camMsg").textContent="写真を読んでいます。そのままお待ちください…";
+  let text="",err="",many=false;
+  try{
+    await engine();const seen=await readCodes();if(dead())return;
+    if(seen.length===1)return result(judge(seen[0]),"カメラ（写真）");
+    many=seen.length>1;
+    if(!many){
+      let j={r:""};
+      try{text=(await post({app:"ocr",secret:C.SHARED_SECRET,image},45000)).text||"";j=judgeText(text)}
+      catch(e){err=e.name==="AbortError"?"時間切れです。通信を確認してください。":e.message}
+      if(dead())return;
+      if(!j.r){
+        $("camMsg").textContent="別の方法で読み直しています…";
+        const local=await localText().catch(()=>"");if(dead())return;
+        // スマホ内の文字認識は精度が低いので、OKのときだけ採用する
+        const k=judgeText(local);if(k.r==="ok"){j=k;text=local}else if(!text)text=local;
+      }
+      if(j.r==="ok")return result(j.name?{ok:true,what:"ラベルの文字",code:"ヒューマリンR注100単位/mL",text:true}:{...judge(j.code),what:(j.code===C.BOX_GTIN?"箱":"バイアル本体")+"の番号の文字"},"カメラ（番号の文字）");
+      if(j.r==="ng")return result({ok:false,code:j.code||text.replace(/\s+/g," ").trim().slice(0,80)},"カメラ（文字）");
+    }
+  }catch(e){err=e.message||String(e)}
+  finally{$("picBtn").disabled=false;if(!dead()&&!$("res").innerHTML){$("camMsg").textContent="";$("camBtn").hidden=false;$("camBtn").textContent="もう一度読み取る"}}
+  if(dead())return;
+  box($("res"),false,"読み取れませんでした",many?MANY:"バーコード、または「ヒューマリンR注100単位/mL」の文字を大きく写して撮り直してください。読めた文字："+(text.replace(/\s+/g," ").trim().slice(0,80)||"なし")+(err?"　Googleの文字認識のエラー："+err:""));
+}
+let ocr=null;
+function localText(){
+  if(!ocr){
+    ocr=(async()=>{
+      const at=f=>new URL(f,location.href).href;
+      if(!window.Tesseract)await new Promise((ok,ng)=>{const e=document.createElement("script");e.src=at("tesseract.min.js");e.onload=ok;e.onerror=ng;document.head.append(e)});
+      const w=await new Promise((ok,ng)=>Tesseract.createWorker("jpn",1,{workerPath:at("worker.min.js"),corePath:at("tesseract-core-simd-lstm.wasm.js"),langPath:at(".").replace(/\/$/,""),workerBlobURL:false,gzip:true,errorHandler:ng}).then(ok,ng));
+      await w.setParameters({tessedit_pageseg_mode:"6"});return w;
+    })();
+    ocr.catch(()=>{ocr=null});
+  }
+  // 赤い文字が濃く写る緑の成分だけを使う
+  const c=document.createElement("canvas");c.width=cv.width;c.height=cv.height;const x=c.getContext("2d"),d=cx.getImageData(0,0,cv.width,cv.height);
+  for(let i=0;i<d.data.length;i+=4)d.data[i]=d.data[i+2]=d.data[i+1];
+  x.putImageData(d,0,0);
+  return ocr.then(w=>w.recognize(c)).then(r=>r.data.text);
+}
 function box(el,ok,title,note){
   el.innerHTML="";const d=document.createElement("div"),s=document.createElement("strong"),m=document.createElement("small");
   d.className="box "+(ok?"ok":"ng");s.textContent=title;m.textContent=note||"";d.append(s);if(note)d.append(m);el.append(d);
@@ -275,7 +331,7 @@ function result(j,method){
     box($("res"),true,"照合OK","ヒューマリンR（"+j.what+"）："+j.code+(j.box?"　箱と中身が合っているか、バイアル本体のラベルも確認してください。":""));
     navigator.vibrate&&navigator.vibrate(120);
   }else{
-    box($("res"),false,NG,"読み取った内容："+j.code+(!C.VIAL_GTIN&&/^04987428/.test(j.code)?"　※バイアル本体のコードがまだ登録されていません。「ラベルの文字」で照合するか、管理者に登録を依頼してください。":""));
+    box($("res"),false,NG,"読み取った内容："+j.code);
     navigator.vibrate&&navigator.vibrate([200,100,200]);
     event("照合不一致",{result:"照合不一致",method,code:j.code});
   }
@@ -339,7 +395,7 @@ $("save").onclick=async()=>{
 };
 $("again").onclick=()=>{
   S=fresh();["room","n1","n2","code","units"].forEach(i=>$(i).value="");$("eye").checked=false;$("man").open=false;
-  pick("[data-route]",null);resetSyr();clearRes();mode="code";pick("[data-mode]",document.querySelector("[data-mode=code]"));go(1);
+  pick("[data-route]",null);resetSyr();clearRes();go(1);
 };
 document.addEventListener("visibilitychange",()=>{if(document.hidden&&stream){stopCam();$("camMsg").textContent="カメラを止めました。";$("camBtn").hidden=false;$("camBtn").textContent="カメラを起動"}});
 if(!window.APP_CONFIG){$("cfgErr").hidden=false;$("cfgErr").textContent="config.js を読み込めません。index.html と同じ場所に置いてあるか確認してください。";$("to2").disabled=true}
